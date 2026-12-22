@@ -1,0 +1,42 @@
+# R session files
+.Rhistory
+.Rapp.history
+.RData
+.RDataTmp
+.Ruserdata
+.Renviron
+.httr-oauth
+
+# RStudio
+.Rproj.user/
+
+# renv: commit renv.lock, renv/activate.R and renv/settings.json; ignore the library
+renv/library/
+renv/local/
+renv/cellar/
+renv/lock/
+renv/python/
+renv/sandbox/
+renv/staging/
+
+# knitr / Quarto intermediates
+*_cache/
+*.utf8.md
+*.knit.md
+/.quarto/
+
+# Pipeline outputs are regenerated from code
+/output/
+
+# Raw mass spectrometry files never go in git
+*.raw
+*.mzML
+*.htrms
+
+# OS and Office clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+**/*.quarto_ipynb

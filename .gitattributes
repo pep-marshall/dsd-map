@@ -1,0 +1,10 @@
+# Normalise line endings for text files; Windows checkouts still get CRLF
+* text=auto
+
+*.xlsx binary
+*.xlsb binary
+*.docx binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.rds binary
