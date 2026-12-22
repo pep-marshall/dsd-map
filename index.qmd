@@ -1,0 +1,508 @@
+---
+title: "Proteome and metabolome of the Scn1a-A1783V Dravet syndrome mouse model"
+subtitle: "A reproducible re-analysis of two published datasets"
+author: "Pepin Marshall"
+date: today
+date-format: "D MMMM YYYY"
+---
+
+```{r}
+#| label: setup
+#| include: false
+for (f in list.files(here::here("R"), pattern = "\\.R$", full.names = TRUE)) source(f)
+library(ggplot2)
+
+paths <- project_paths()
+fmt_p <- function(p) ifelse(p < 0.001, formatC(p, format = "e", digits = 1), formatC(p, format = "f", digits = 3))
+kable <- function(x, ...) {
+  # right-align numbers, including p-values already formatted as text
+  num_like <- vapply(x, function(v) is.numeric(v) || all(grepl("^-?[0-9.]+(e-?[0-9]+)?$", v)), logical(1))
+  knitr::kable(x, format.args = list(big.mark = ","), align = ifelse(num_like, "r", "l"), ...)
+}
+```
+
+```{r}
+#| label: analysis
+#| include: false
+# ---- proteome -------------------------------------------------------------
+prot <- read_proteome(paths)
+pp <- prepare_proteome(prot)
+pp2 <- subset_age(pp, "2 weeks")
+pp4 <- subset_age(pp, "4 weeks")
+
+pca_all <- run_pca(pp$x, pp$samples)
+pca_2w <- run_pca(pp2$x, pp2$samples)
+pca_4w <- run_pca(pp4$x, pp4$samples)
+perm_all <- run_permanova(pp$x, pp$samples, "age * genotype")
+perm_2w <- run_permanova(pp2$x, pp2$samples, "genotype")
+perm_4w <- run_permanova(pp4$x, pp4$samples, "genotype")
+
+model <- fit_proteome_model(pp$x, pp$samples)
+de <- lapply(setNames(colnames(model$contrasts), colnames(model$contrasts)),
+             function(cf) de_table(model, cf, pp$features))
+n_sig <- vapply(de, function(t) count_significant(t), numeric(3))
+
+# sensitivity of the main result to the normalisation choice
+pp_nonorm <- pp
+pp_nonorm$x <- log2_intensities(prot$abundance[rownames(pp$x), ])
+n_sig_nonorm <- count_significant(de_table(fit_proteome_model(pp_nonorm$x, pp$samples), "Dravet_vs_WT_4w", pp$features))
+
+# ---- pathways ---------------------------------------------------------------
+sets <- utils::read.csv(paths$reactome_sets, stringsAsFactors = FALSE)
+reactome_info <- readLines(paths$reactome_version)
+idx <- build_set_index(sets, rownames(pp$x), min_size = 10, max_size = 500)
+pw_2w <- permutation_pathway_test(pp$x, pp$samples, "2 weeks", idx, coef = "Dravet_vs_WT_2w")
+pw_4w <- permutation_pathway_test(pp$x, pp$samples, "4 weeks", idx, coef = "Dravet_vs_WT_4w")
+
+rgsa <- utils::read.csv(file.path(paths$reactomegsa_cache, "camera_pathways.csv"), stringsAsFactors = FALSE)
+rgsa_info <- readLines(file.path(paths$reactomegsa_cache, "camera_run_info.txt"))
+info_value <- function(lines, key) sub(".*: ", "", lines[grepl(key, lines)])
+
+# ---- proteins that are on or off regardless of genotype ---------------------
+flags <- flag_on_off(pp$x, pp$samples)
+flags$protein <- pp$features$symbol_current[flags$row]
+flag_keep <- !seq_len(nrow(pp$x)) %in% flags$row
+n_sig_noflag <- count_significant(de_table(fit_proteome_model(pp$x[flag_keep, ], pp$samples),
+                                           "Dravet_vs_WT_4w", pp$features[flag_keep, ]))
+idx_noflag <- build_set_index(sets, rownames(pp$x)[flag_keep], min_size = 10, max_size = 500)
+pw_4w_noflag <- permutation_pathway_test(pp$x[flag_keep, ], pp$samples, "4 weeks", idx_noflag, coef = "Dravet_vs_WT_4w")
+
+# ---- metabolome -------------------------------------------------------------
+met <- lapply(c(Hippocampus = "Hippocampus", Plasma = "Plasma"), function(t) prepare_metabolome(read_metabolome(t, paths)))
+met_pca <- lapply(met, function(m) run_pca(m$x_imputed, m$samples))
+met_perm <- lapply(met, function(m) run_permanova(m$x_imputed, m$samples, "genotype * diet"))
+met_model <- lapply(met, function(m) fit_metabolome_model(m$x, m$samples))
+met_de <- lapply(names(met), function(t) {
+  lapply(setNames(colnames(met_model[[t]]$contrasts), colnames(met_model[[t]]$contrasts)),
+         function(cf) de_table(met_model[[t]], cf, met[[t]]$features))
+})
+names(met_de) <- names(met)
+
+# ---- exports ----------------------------------------------------------------
+write_pathvisio_proteome(de$Dravet_vs_WT_2w, file.path(paths$output, "pathvisio", "proteome_2weeks_dravet_vs_wt.txt"))
+write_pathvisio_proteome(de$Dravet_vs_WT_4w, file.path(paths$output, "pathvisio", "proteome_4weeks_dravet_vs_wt.txt"))
+write_pathvisio_metabolome(met_de$Hippocampus$Genotype, file.path(paths$output, "pathvisio", "metabolome_hippocampus_genotype.txt"))
+write_pathvisio_metabolome(met_de$Plasma$Genotype, file.path(paths$output, "pathvisio", "metabolome_plasma_genotype.txt"))
+```
+
+## Summary
+
+Dravet syndrome is a severe childhood epilepsy, usually caused by loss of function of one copy of *SCN1A*, the gene for the sodium channel Nav1.1. This report re-analyses two published datasets from the Scn1a-A1783V knock-in mouse model: the hippocampal proteome before and after seizure onset, and the hippocampal and plasma metabolome of adult mice on a control or ketogenic diet. Everything starts from the journals' supplementary files and runs from code.
+
+- Age (2 vs 4 weeks) explains `r round(100 * pca_all$variance[1])`% of the variance in the proteome; genotype is a much smaller effect.
+- Before seizure onset, at 2 weeks, no protein differs between Dravet and wild-type mice at a 5% false discovery rate, the animals do not separate by genotype, and no Reactome pathway passes a permutation-calibrated test.
+- After seizure onset, at 4 weeks, `r n_sig["total", "Dravet_vs_WT_4w"]` proteins differ at 5% FDR (`r n_sig["down", "Dravet_vs_WT_4w"]` lower in Dravet mice), genotype is the main axis of variation, and `r sum(pw_4w$results$q < 0.05)` pathways pass the permutation-calibrated test, led by glutamatergic synaptic transmission (NMDA and AMPA receptor pathways), all lower in Dravet mice.
+- With five animals per group, pathway methods need calibrating: a widely used gene-set method reports about as many "significant" pathways for randomly shuffled genotype labels as for the real ones. Repeating the whole analysis for every possible relabelling of the animals gives an exact test that behaves correctly.
+- `r nrow(flags)` proteins are either high or low in individual animals, with nothing in between, independent of genotype. They include RASGRF1, the most prominent 2-week change in the original article. The pattern points to the mixed genetic background of the colony rather than to Dravet syndrome. Leaving these proteins out does not change the 4-week results.
+- The metabolome analysis reproduces the published result: `r count_significant(met_de$Hippocampus$Genotype)[["total"]]` hippocampal metabolites differ by genotype at 5% FDR, the number reported in the corrected publication, while plasma shows mainly diet effects.
+
+## Data
+
+### Proteome
+
+Left hippocampus was taken from male mice at 2 weeks of age, before the first spontaneous seizures, and at 4 weeks, after seizure onset: 5 Dravet and 5 wild-type animals per age [@miljanovic2021proteome]. Proteins were measured by data-independent acquisition LC-MS/MS and quantified in Spectronaut.
+
+```{r}
+#| label: tbl-proteome-design
+#| tbl-cap: "Proteome samples."
+d <- pp$samples
+kable(as.data.frame.matrix(table(Age = d$age, Genotype = d$genotype)))
+```
+
+The published supplement gives each protein's abundance per animal, under anonymised labels, plus the published fold changes and p-values. Two checks confirm the file is read correctly. The fold changes recomputed from the mapped columns equal the published ones for all `r format(nrow(prot$features), big.mark = ",")` proteins, and the published p-values are reproduced exactly by Welch's t-test on log2 abundances. Both are part of the unit tests.
+
+```{r}
+#| label: tbl-proteome-filter
+#| tbl-cap: "Proteins remaining after each preparation step."
+kable(pp$filter_log, col.names = c("Step", "Proteins"))
+```
+
+Proteins identified from a single peptide were excluded, as is standard. Keratins were removed as common contaminants from skin and hair. Abundances were log2-transformed once, and each sample was centred on its median. Proteins are labelled with current MGI gene symbols looked up from their UniProt accessions, because `r sum(prot$features$gene != prot$features$symbol_current)` of the published symbols are outdated (for example Sept2, now Septin2) and one is malformed. The matrix has no missing values, because Spectronaut's filter extracts a signal in every run for any peptide identified in more than half of them.
+
+### Metabolome
+
+Hippocampus and plasma were collected from adult mice (about 21 weeks old) after six weeks on a control (CD) or ketogenic (KD) diet [@miljanovic2021metabolome].
+
+```{r}
+#| label: tbl-met-design
+#| tbl-cap: "Metabolome samples (the same animals for both tissues)."
+s <- met$Hippocampus$samples
+kable(as.data.frame.matrix(table(Group = paste(s$genotype, s$diet), Sex = s$sex)))
+```
+
+The published table needed a few corrections. All of them are made in code, and the raw file is left untouched:
+
+- missing values entered as 0 were set to missing (`r met$Plasma$n_zero_set_missing` cells, all plasma bile acids);
+- metabolite names that differ between the two sheets were harmonised, and two typos were corrected;
+- serotonin, measured on both GC-MS and LC-MS, is kept as two separate features;
+- one GC-MS peak reported under three names (putrescine, agmatine, 2,4-diaminobutyric acid) with identical values is analysed once.
+
+The provider had already normalised the values, so the only further steps are a log2 transform and dropping metabolites missing in more than 20% of samples.
+
+```{r}
+#| label: tbl-met-filter
+#| tbl-cap: "Metabolite features per tissue."
+kable(data.frame(Step = met$Hippocampus$filter_log$step,
+                 Hippocampus = met$Hippocampus$filter_log$metabolites,
+                 Plasma = met$Plasma$filter_log$metabolites))
+```
+
+## Quality control
+
+```{r}
+#| label: fig-proteome-boxplot
+#| fig-cap: "Distribution of log2 protein abundance per animal after median centring."
+#| fig-height: 3.8
+long <- data.frame(value = as.vector(pp$x),
+                   animal = factor(rep(pp$samples$animal_id, each = nrow(pp$x)), levels = pp$samples$animal_id),
+                   genotype = rep(pp$samples$genotype, each = nrow(pp$x)),
+                   age = rep(pp$samples$age, each = nrow(pp$x)))
+ggplot(long, aes(animal, value, fill = genotype)) +
+  geom_boxplot(outlier.size = 0.3, linewidth = 0.3) +
+  facet_grid(~ age, scales = "free_x", space = "free_x") +
+  scale_fill_manual(values = genotype_colours, name = "Genotype") +
+  labs(x = NULL, y = "log2 abundance") +
+  theme_report() + theme(axis.text.x = element_text(angle = 90, vjust = 0.5, size = 7))
+```
+
+```{r}
+#| include: false
+med_raw <- apply(log2(prot$abundance[rownames(pp$x), ]), 2, median)
+```
+
+Before centring, the sample medians spanned only `r round(diff(range(med_raw)), 2)` log2 units, so Spectronaut's own normalisation had already done most of the work. All 20 samples have similar distributions, and none stands out as a technical failure.
+
+For the metabolome, `r sum(met$Hippocampus$frac_missing > 0)` of `r length(met$Hippocampus$frac_missing)` hippocampal and `r sum(met$Plasma$frac_missing > 0)` of `r length(met$Plasma$frac_missing)` plasma features have at least one missing value. PCA cannot handle missing values, so for PCA only, the remaining gaps were filled with half the metabolite's lowest observed value. In untargeted metabolomics, a missing value usually means "below the detection limit", so a low value is a better guess than the mean. The differential analysis uses the unfilled data.
+
+## Structure of the data: principal component analysis
+
+PCA summarises thousands of proteins in a few axes, without using the group labels. Each feature was scaled to unit variance first, so that abundant proteins do not dominate. Group separation was then tested with PERMANOVA on the same standardised data [@anderson2001permanova]. PERMANOVA is a permutation test for differences between groups in multivariate space, and it is a sounder test than t-tests on individual PC scores.
+
+### Proteome
+
+```{r}
+#| label: fig-pca-proteome
+#| fig-cap: "PCA of all 20 proteomes. PC1 separates the two ages completely."
+score_plot(pca_all, shape_by = "age")
+```
+
+```{r}
+#| label: tbl-permanova-all
+#| tbl-cap: "PERMANOVA, all 20 proteomes (terms tested sequentially; 9,999 permutations)."
+pa <- perm_all[!perm_all$term %in% c("Total", "Residual"), ]
+kable(data.frame(Term = pa$term, `R²` = round(pa$R2, 3), F = round(pa$F, 2), p = fmt_p(pa$`Pr(>F)`), check.names = FALSE))
+```
+
+Normal development between postnatal weeks 2 and 4 changes the hippocampal proteome far more than the Scn1a mutation does. Age explains `r round(100 * perm_all$R2[perm_all$term == "age"])`% of the multivariate variance. Within each age the picture differs:
+
+```{r}
+#| label: fig-pca-by-age
+#| fig-cap: "PCA within each age. At 2 weeks the genotypes overlap; at 4 weeks PC1 separates them."
+#| fig-subcap: ["2 weeks", "4 weeks"]
+#| layout-ncol: 2
+#| fig-width: 4.5
+#| fig-height: 4
+score_plot(pca_2w)
+score_plot(pca_4w)
+```
+
+```{r}
+#| label: tbl-permanova-age
+#| tbl-cap: "PERMANOVA for genotype within each age (9,999 permutations)."
+kable(data.frame(Age = c("2 weeks", "4 weeks"),
+                 `R²` = round(c(perm_2w$R2[1], perm_4w$R2[1]), 3),
+                 F = round(c(perm_2w$F[1], perm_4w$F[1]), 2),
+                 p = fmt_p(c(perm_2w$`Pr(>F)`[1], perm_4w$`Pr(>F)`[1])), check.names = FALSE))
+```
+
+At 2 weeks, the main axes of variation are individual animals, not genotype. At 4 weeks, genotype is the largest single source of variation: PC1 (`r round(100 * pca_4w$variance[1])`%) separates all five Dravet mice from all five wild-types. Because PCA never sees the labels, this independently supports the differential abundance result below. The proteins that contribute most to 4-week PC1 are listed for reference. Their ranking is descriptive only and is not used to select proteins for testing.
+
+```{r}
+#| label: tbl-loadings-4w
+#| tbl-cap: "Proteins with the largest loadings on 4-week PC1. Contribution (%) is 100 × loading²; the average over all proteins is 0.03%."
+lt <- top_loadings(pca_4w, pp$features, pc = 1, n = 15, label_col = "symbol_current")
+lt$description <- pp$features$protein_description[match(lt$feature, pp$features$symbol_current)]
+kable(data.frame(Protein = lt$feature, Description = lt$description,
+                 Loading = round(lt$loading, 4), `Contribution (%)` = round(lt$contribution_pct, 3), check.names = FALSE))
+```
+
+### Metabolome
+
+```{r}
+#| label: fig-pca-metabolome
+#| fig-cap: "PCA of the metabolome. In hippocampus, PC1 separates the genotypes; in plasma there is no genotype separation."
+#| fig-subcap: ["Hippocampus", "Plasma"]
+#| layout-ncol: 2
+#| fig-width: 4.5
+#| fig-height: 4
+score_plot(met_pca$Hippocampus, shape_by = "diet")
+score_plot(met_pca$Plasma, shape_by = "diet")
+```
+
+```{r}
+#| label: tbl-permanova-met
+#| tbl-cap: "PERMANOVA for the metabolome (terms tested sequentially; 9,999 permutations)."
+pm <- do.call(rbind, lapply(names(met_perm), function(t) {
+  x <- met_perm[[t]][met_perm[[t]]$term %in% c("genotype", "diet", "genotype:diet"), ]
+  data.frame(Tissue = t, Term = x$term, `R²` = round(x$R2, 3), F = round(x$F, 2), p = fmt_p(x$`Pr(>F)`), check.names = FALSE)
+}))
+kable(pm)
+```
+
+In hippocampus, genotype explains about `r round(100 * met_perm$Hippocampus$R2[1])`% of the variation and diet much less; in plasma, the diet effect is the clearer one. The metabolites with the largest loadings on hippocampal PC1 show which compounds drive the genotype separation:
+
+```{r}
+#| label: fig-loadings-hippocampus
+#| fig-cap: "Metabolites with the largest loadings on hippocampal PC1."
+#| fig-height: 5
+loadings_plot(top_loadings(met_pca$Hippocampus, met$Hippocampus$features, pc = 1, n = 20, label_col = "metabolite"))
+```
+
+```{r}
+#| include: false
+hip_side <- tapply(met_pca$Hippocampus$scores$PC1, met_pca$Hippocampus$scores$genotype, mean)
+dravet_positive <- hip_side[["Dravet"]] > hip_side[["WT"]]
+```
+
+Dravet mice lie on the `r if (dravet_positive) "positive" else "negative"` side of PC1, so metabolites with `r if (dravet_positive) "negative" else "positive"` loadings are lower in Dravet mice. These include glutamine, glutamate, GABA, aspartate and lactate, which are components of the glutamate/GABA–glutamine cycle and energy metabolism, as in the original article. Several glycolytic intermediates with the opposite sign are higher in Dravet mice.
+
+## Differential abundance: proteome
+
+All 20 animals were analysed in one linear model with limma [@ritchie2015limma], with four groups (genotype × age). Fitting one model lets the two ages share each protein's variance estimate, which doubles the residual degrees of freedom from 8 to 16. That matters with five animals per group, and it is reasonable here because within-group variability is similar at both ages. limma's empirical Bayes step shrinks each protein's variance towards a trend fitted across intensities (lower-abundance proteins are noisier), which stabilises the tests. P-values are adjusted with the Benjamini–Hochberg method, controlling the false discovery rate (FDR) within each comparison.
+
+```{r}
+#| label: tbl-de-counts
+#| tbl-cap: "Proteins differing at FDR < 5% in each comparison."
+lab <- c(Dravet_vs_WT_2w = "Dravet vs WT, 2 weeks", Dravet_vs_WT_4w = "Dravet vs WT, 4 weeks",
+         Genotype_x_age = "Genotype × age interaction", Age_in_WT = "4 vs 2 weeks, wild-type")
+kable(data.frame(Comparison = lab[colnames(n_sig)], Total = n_sig["total", ], Higher = n_sig["up", ], Lower = n_sig["down", ]),
+      row.names = FALSE, col.names = c("Comparison", "Total", "Higher", "Lower"))
+```
+
+At 2 weeks, no protein reaches 5% FDR; the smallest adjusted p-value is `r fmt_p(min(de$Dravet_vs_WT_2w$adj.P.Val))`. At 4 weeks, `r n_sig["total", "Dravet_vs_WT_4w"]` proteins do. Normalisation is a choice that can move such numbers. Without the median centring, `r n_sig_nonorm[["total"]]` proteins pass at 4 weeks, so the conclusions do not depend on it. Hover over the points to see each protein.
+
+::: {.panel-tabset}
+
+#### 4 weeks
+
+```{r}
+#| label: fig-volcano-4w
+#| fig-cap: "Dravet vs wild-type at 4 weeks."
+interactive_volcano(de$Dravet_vs_WT_4w, "symbol_current")
+```
+
+#### 2 weeks
+
+```{r}
+#| label: fig-volcano-2w
+#| fig-cap: "Dravet vs wild-type at 2 weeks."
+interactive_volcano(de$Dravet_vs_WT_2w, "symbol_current")
+```
+
+:::
+
+```{r}
+#| label: tbl-de-4w
+#| tbl-cap: "Proteins differing between Dravet and wild-type mice at 4 weeks (FDR < 5%), searchable."
+t4 <- de$Dravet_vs_WT_4w
+t4 <- t4[t4$adj.P.Val < 0.05, c("symbol_current", "protein_description", "uniprot_accession", "logFC", "P.Value", "adj.P.Val")]
+t4$logFC <- round(t4$logFC, 3)
+DT::datatable(t4, rownames = FALSE, colnames = c("Protein", "Description", "UniProt", "log2FC", "p", "adj. p"),
+              class = "compact stripe",
+              options = list(pageLength = 10, scrollX = TRUE,
+                             columnDefs = list(list(className = "dt-left", targets = 0:2),
+                                               list(className = "dt-right dt-nowrap", targets = 3:5)))) |>
+  DT::formatSignif(c(5, 6), digits = 2)
+```
+
+## Pathway analysis
+
+### Why the method needs calibrating
+
+The usual way to ask "which pathways change?" is a gene-set test. Most such tests treat the proteins in a pathway as independent pieces of evidence. They are not: proteins in a pathway tend to rise and fall together from one animal to the next, so their evidence overlaps, and the tests then overstate significance. With five animals per group, a single animal that differs from the rest can make whole pathways look changed.
+
+A direct way to see how a method behaves when there is no real effect is to shuffle the genotype labels and run it again. With 5 + 5 animals there are exactly 252 ways to assign the labels within an age. I ran each method on all of them; the idea grew out of a shuffled-label control in my earlier exploratory analysis.
+
+```{r}
+#| label: fig-calibration
+#| fig-cap: "Pathways called significant (FDR < 5%) when the genotype labels are reassigned in every possible way (blue histogram). The orange line marks the true labels. camera, with its default fixed inter-protein correlation, finds many 'significant' pathways for many random relabellings; the permutation test finds none for any random relabelling."
+#| fig-subcap: ["2 weeks", "4 weeks"]
+#| layout-ncol: 2
+#| fig-width: 4.5
+#| fig-height: 4.2
+calibration_plot(pw_2w$null)
+calibration_plot(pw_4w$null)
+```
+
+```{r}
+#| include: false
+cal <- function(res) {
+  n <- res$null[!res$null$true_labels & !res$null$mirror_of_true, ]
+  t <- res$null[res$null$true_labels, ]
+  list(cam_true = t$camera_fdr05, cam_share = mean(n$camera_fdr05 >= t$camera_fdr05),
+       perm_true = t$permutation_test_q05, perm_max_null = max(n$permutation_test_q05))
+}
+c2 <- cal(pw_2w)
+c4 <- cal(pw_4w)
+```
+
+With limma's camera [@wu2012camera] at its default fixed correlation (the Camera method that ReactomeGSA also runs), the true 2-week labels give `r c2$cam_true` "significant" pathways, but `r round(100 * c2$cam_share)`% of random relabellings give as many or more. The 2-week pathway signal from such methods is therefore indistinguishable from noise. Even at 4 weeks, `r round(100 * c4$cam_share)`% of random relabellings match camera's count for the true labels.
+
+The test used here avoids the problem. For each pathway it computes a competitive score: the mean moderated t of its proteins minus the mean over all proteins. It then compares the true score with the scores for all 252 relabellings, refitting the full limma model each time. Correlation between proteins is preserved in every relabelling, so the test is exact by construction. The smallest attainable p-value is 2/252 ≈ `r round(pw_4w$min_p, 4)`, and p-values were adjusted with Benjamini–Hochberg across the `r length(idx)` mouse Reactome pathways that contain 10–500 detected proteins (`r sub("Reactome database schema version \\(release\\): ", "Reactome release ", reactome_info[2])`). For random relabellings this test never called a single pathway significant (largest count `r c4$perm_max_null`).
+
+### Results
+
+At 4 weeks, `r sum(pw_4w$results$q < 0.05)` pathways pass at 5% FDR. Many reach the smallest p-value the test can give, so within that group they are ranked by their standardised score (z: the true score relative to the spread of scores across relabellings). The strongest are dominated by glutamatergic synaptic transmission and are lower in Dravet mice. These include NMDA receptor activation, AMPA receptor trafficking, synaptic adhesion molecules and the neurexin–neuroligin pathway.
+
+```{r}
+#| label: tbl-pathways-4w
+#| tbl-cap: "Top 20 Reactome pathways at 4 weeks (permutation test). Mean log2FC is the average Dravet/WT fold change of the pathway's proteins."
+r4 <- head(pw_4w$results, 20)
+kable(data.frame(Pathway = r4$pathway, Proteins = r4$n_proteins, `Mean log2FC` = round(r4$mean_logFC, 3),
+                 `In Dravet` = sub(" in Dravet", "", r4$direction), z = round(r4$z, 1), q = signif(r4$q, 2), check.names = FALSE))
+```
+
+At 2 weeks, no pathway passes (smallest q = `r round(min(pw_2w$results$q), 2)`). The highest-ranked pathways involve Rho GTPase signalling and synaptic adhesion, mostly lower in Dravet mice. That is an interesting overlap with the 4-week result, but it is not evidence of an early effect.
+
+```{r}
+#| label: tbl-pathways-2w
+#| tbl-cap: "Ten highest-ranked Reactome pathways at 2 weeks (none significant)."
+r2 <- head(pw_2w$results, 10)
+kable(data.frame(Pathway = r2$pathway, Proteins = r2$n_proteins, `In Dravet` = sub(" in Dravet", "", r2$direction),
+                 z = round(r2$z, 1), p = signif(r2$p, 2), q = signif(r2$q, 2), check.names = FALSE))
+```
+
+### Comparison with ReactomeGSA
+
+As a second method, the same data were analysed with ReactomeGSA [@griss2020reactomegsa] (Camera, `r sub("Reactome release: ", "Reactome release ", rgsa_info[grepl("^Reactome release", rgsa_info)])`, results cached). ReactomeGSA maps mouse proteins to human pathways by orthology. Reactome gives orthologous pathways the same number with a different species prefix, so the two analyses can be matched.
+
+```{r}
+#| include: false
+num_id <- function(x) sub("^R-[A-Z]{3}-", "", x)
+sig_perm <- pw_4w$results[pw_4w$results$q < 0.05, ]
+rg4 <- rgsa[!is.na(rgsa$FDR.4w), ]
+in_rgsa <- num_id(sig_perm$pathway_id) %in% num_id(rg4$pathway_id)
+both <- sig_perm[in_rgsa, ]
+rg_match <- rg4[match(num_id(both$pathway_id), num_id(rg4$pathway_id)), ]
+agree_sig <- mean(rg_match$FDR.4w < 0.05)
+agree_dir <- mean((both$score < 0) == (rg_match$Direction.4w == "Down"))
+rg_n2 <- sum(rgsa$FDR.2w < 0.05, na.rm = TRUE)
+rg_n4 <- sum(rgsa$FDR.4w < 0.05, na.rm = TRUE)
+```
+
+Of the `r nrow(sig_perm)` pathways significant at 4 weeks in the permutation test, `r sum(in_rgsa)` can be matched in ReactomeGSA's results; `r round(100 * agree_sig)`% of those are also significant there, and `r round(100 * agree_dir)`% change in the same direction. ReactomeGSA also reports `r rg_n2` pathways at FDR < 5% at 2 weeks. The calibration above shows why those should not be taken at face value.
+
+## Differential abundance: metabolome
+
+Each tissue was analysed with limma using a genotype × diet design, adjusted for sex. Here the genotype effect averages over both diets, and the diet effect averages over both genotypes.
+
+```{r}
+#| label: tbl-met-counts
+#| tbl-cap: "Metabolites differing at FDR < 5%."
+labm <- c(Genotype = "Genotype (Dravet vs WT)", Diet = "Diet (KD vs CD)", Genotype_x_diet = "Genotype × diet interaction",
+          Genotype_in_CD = "Genotype, control diet only", Diet_in_WT = "Diet, wild-type only", Diet_in_Dravet = "Diet, Dravet only")
+mc <- do.call(rbind, lapply(names(labm), function(cf) data.frame(
+  Comparison = labm[[cf]],
+  Hippocampus = count_significant(met_de$Hippocampus[[cf]])[["total"]],
+  Plasma = count_significant(met_de$Plasma[[cf]])[["total"]])))
+kable(mc)
+```
+
+The hippocampal genotype effect is large and closely matches the published two-way ANOVA: 68 metabolites in the corrected article [@miljanovic2025correction], against `r count_significant(met_de$Hippocampus$Genotype)[["total"]]` here. No metabolite shows a genotype × diet interaction, so these data give no evidence that the ketogenic diet acts differently in Dravet and wild-type mice at the level of single metabolites. In plasma, genotype differences are minimal and diet effects dominate. That agrees with the published finding of no plasma genotype differences after FDR correction.
+
+```{r}
+#| label: fig-volcano-met
+#| fig-cap: "Hippocampal metabolites, Dravet vs wild-type (averaged over diets)."
+interactive_volcano(met_de$Hippocampus$Genotype, "metabolite")
+```
+
+```{r}
+#| label: tbl-met-top
+#| tbl-cap: "The 20 hippocampal metabolites with the strongest genotype effect."
+tm <- head(met_de$Hippocampus$Genotype, 20)
+kable(data.frame(Metabolite = tm$metabolite, log2FC = round(tm$logFC, 2), `adj. p` = fmt_p(tm$adj.P.Val), check.names = FALSE))
+```
+
+## Comparison with the published analyses
+
+```{r}
+#| label: tbl-comparison
+#| tbl-cap: "Published results and this re-analysis."
+pub <- prot$published
+kable(data.frame(
+  Result = c("Proteins differing, 2 weeks", "Proteins differing, 4 weeks", "Pathways, 2 weeks", "Pathways, 4 weeks",
+             "Hippocampal metabolites, genotype"),
+  Published = c(sprintf("%d (Welch t-test p < 0.05, no correction)", sum(pub$p_2w < 0.05)),
+                sprintf("%d (Welch t-test p < 0.05, no correction)", sum(pub$p_4w < 0.05)),
+                "0 (ConsensusPathDB over-representation, q < 0.01)", "42 (same)", "68 (two-way ANOVA, FDR; corrected 2025)"),
+  `This analysis` = c(sprintf("%d (limma, FDR < 5%%)", n_sig["total", "Dravet_vs_WT_2w"]),
+                      sprintf("%d (limma, FDR < 5%%)", n_sig["total", "Dravet_vs_WT_4w"]),
+                      sprintf("%d (permutation test, FDR < 5%%)", sum(pw_2w$results$q < 0.05)),
+                      sprintf("%d (same)", sum(pw_4w$results$q < 0.05)),
+                      sprintf("%d (limma, FDR < 5%%)", count_significant(met_de$Hippocampus$Genotype)[["total"]])),
+  check.names = FALSE))
+```
+
+The broad conclusions of the original articles hold. At 4 weeks, glutamatergic and synaptic pathways are reduced in Dravet mice, and the hippocampal metabolome differs strongly by genotype. The re-analysis changes the proteome numbers. The published protein lists used uncorrected p-values, so at 2 weeks, where nothing survives correction, the `r sum(pub$p_2w < 0.05)` published proteins are roughly the number expected by chance among `r format(nrow(pub), big.mark = ",")` tests. The pathway analysis here uses every protein's evidence, not a cut-off list, and its error rate is verified by permutation.
+
+## Data quality checks
+
+The colony is on a mixed C57BL/6J × 129 background, so individual mice carry different combinations of the two strains' DNA. A strain difference can remove a peptide from detection or switch a gene's expression up or down. The protein then shows two tight clusters of animals far apart, with nothing in between, and with only five mice per group, an uneven split between the genotypes can look like a genotype effect.
+
+To find such proteins, the 20 animals were sorted by abundance for each protein, and the protein was flagged when the largest gap between neighbouring animals was at least 2 log2 units (4-fold), with at least two animals on each side, and the split did not follow age or genotype in 90% or more of the animals. `r nrow(flags)` proteins meet these criteria.
+
+```{r}
+#| label: tbl-on-off
+#| tbl-cap: "Proteins with an on/off pattern: size of the gap and number of animals in the low cluster in each group (out of 5)."
+kable(data.frame(Protein = flags$protein, `Gap (log2)` = round(flags$gap, 1),
+                 `WT 2w` = flags$WT_2w, `Dravet 2w` = flags$Dravet_2w, `WT 4w` = flags$WT_4w, `Dravet 4w` = flags$Dravet_4w,
+                 check.names = FALSE))
+```
+
+```{r}
+#| label: fig-rasgrf1
+#| fig-cap: "RASGRF1 abundance in each animal. Every animal is either low or high, with a gap of about 8-fold between the two clusters, in both genotypes and at both ages."
+#| fig-width: 6
+#| fig-height: 3.6
+rg <- which(pp$features$symbol_current == "Rasgrf1")
+d_rg <- data.frame(value = pp$x[rg, ], group = pp$samples$group, genotype = pp$samples$genotype)
+d_rg$group <- factor(sub("_", ", ", sub("w$", " weeks", d_rg$group)), levels = sub("_", ", ", sub("w$", " weeks", levels(pp$samples$group))))
+ggplot(d_rg, aes(group, value, colour = genotype)) +
+  geom_point(size = 3, position = position_jitter(width = 0.08, height = 0, seed = 1)) +
+  scale_colour_manual(values = genotype_colours, name = "Genotype") +
+  labs(x = NULL, y = "log2 abundance") +
+  theme_report()
+```
+
+```{r}
+#| include: false
+rg_low <- flags[flags$protein == "Rasgrf1", ]
+rg_pub <- prot$published[prot$features$symbol_current == "Rasgrf1", ]
+```
+
+RASGRF1 is the clearest case, because the original article highlighted it as the most prominent down-regulation in Dravet mice at 2 weeks (published ratio `r sprintf("%.2f", rg_pub$fc_2w)`, uncorrected p = `r round(rg_pub$p_2w, 3)`) and discussed it as a possible early contributor to epileptogenesis. Every animal is either low or high. At 2 weeks the low cluster contains `r rg_low$Dravet_2w` of 5 Dravet and `r rg_low$WT_2w` of 5 wild-type mice; at 4 weeks, `r rg_low$Dravet_4w` of 5 Dravet and `r rg_low$WT_4w` of 5 wild-type. That is what a segregating strain variant would produce, and the uneven split at 2 weeks is the kind that arises by chance with five animals per group. After correction for multiple testing, RASGRF1 is not significant at either age (adjusted p = `r fmt_p(de$Dravet_vs_WT_2w$adj.P.Val[de$Dravet_vs_WT_2w$symbol_current == "Rasgrf1"])` at 2 weeks and `r fmt_p(de$Dravet_vs_WT_4w$adj.P.Val[de$Dravet_vs_WT_4w$symbol_current == "Rasgrf1"])` at 4 weeks). RASGRF1 is a node on the WikiPathways diagram [WP5298](https://www.wikipathways.org/pathways/WP5298.html), and on this evidence I propose removing it. Two checks would settle the question: peptide-level data, which would show whether a single peptide drives the low cluster (as a sequence variant removing it from detection would) or all peptides fall together, and genotyping stored tissue from these animals for strain markers near *Rasgrf1*.
+
+Of the flagged proteins, `r flag_sig <- flags$protein[de$Dravet_vs_WT_4w$adj.P.Val[match(rownames(pp$x)[flags$row], de$Dravet_vs_WT_4w$uniprot_accession)] < 0.05]; if (length(flag_sig) == 1) paste0("only ", flag_sig, " is") else paste(length(flag_sig), "are")` among the `r n_sig["total", "Dravet_vs_WT_4w"]` proteins that differ at 4 weeks. Repeating the analysis without them gives `r n_sig_noflag[["total"]]` proteins and `r sum(pw_4w_noflag$results$q < 0.05)` pathways at 5% FDR, against `r n_sig["total", "Dravet_vs_WT_4w"]` and `r sum(pw_4w$results$q < 0.05)` with them, so the 4-week results do not depend on these proteins.
+
+## Outputs
+
+Running the report also writes PathVisio data files to `output/pathvisio/`, for mapping the results onto WikiPathways diagrams such as [WP5298](https://www.wikipathways.org/pathways/WP5298.html), the pathway I built for this mouse model. The files contain log2 fold changes, p-values and adjusted p-values, with UniProt IDs for proteins (system code S) and ChEBI IDs for metabolites (system code Ce; load the BridgeDb metabolite mapping database in PathVisio). They are regenerated on every run and are not kept in git.
+
+## Methods and reproducibility
+
+- Code: functions in `R/`, tested with testthat (`tests/`), and this Quarto document, which runs the whole analysis from the raw files.
+- Data: the journals' supplementary files, unmodified, with checksums in `data/README.md`; annotation built by `tools/build_annotation.R`.
+- Pathway annotation: Reactome release `r info_value(reactome_info, "schema version")` from the reactome.db package (version `r info_value(reactome_info, "^reactome.db")`) for the permutation test. ReactomeGSA (package version `r info_value(rgsa_info, "^ReactomeGSA package")`) used Reactome release `r info_value(rgsa_info, "^Reactome release")` on its server; the cached results were produced on `r info_value(rgsa_info, "^Run on")`.
+- Randomness: PERMANOVA uses a fixed seed. The pathway test enumerates every relabelling, so it involves no randomness.
+
+```{r}
+#| label: session-info
+#| code-fold: false
+#| echo: false
+sessionInfo()
+```
+
+## References {.unnumbered}
+
+::: {#refs}
+:::

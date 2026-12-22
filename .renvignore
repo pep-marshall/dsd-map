@@ -1,0 +1,9 @@
+# Folders renv should not scan for package dependencies. The legacy and
+# third-party scripts use packages the new pipeline does not need, and the
+# annotation builder in tools/ needs large Bioconductor annotation packages that
+# only matter when the annotation files are rebuilt.
+legacy/
+third_party/
+results/
+tools/
+docs/
