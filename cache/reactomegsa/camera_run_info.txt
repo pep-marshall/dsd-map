@@ -1,0 +1,5 @@
+Method: Camera via ReactomeGSA; datasets 2w and 4w; type proteomics_int; comparison WT (group 1) vs Dravet (group 2); max_missing_values = 0.5
+Input: proteins with >= 2 unique peptides, keratins removed, log2, median-centred: 3412 proteins
+Reactome release: 97
+ReactomeGSA package version: 1.16.1
+Run on: 2026-10-22
