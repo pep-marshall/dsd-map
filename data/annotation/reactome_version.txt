@@ -1,0 +1,5 @@
+reactome.db package version: 1.96.0
+Reactome database schema version (release): 96
+Source date (days since 1970-01-01): 20549
+org.Mm.eg.db package version: 3.18.0
+Built: 2026-10-22
