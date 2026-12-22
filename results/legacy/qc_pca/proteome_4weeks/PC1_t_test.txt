@@ -1,0 +1,12 @@
+> t.test(scores1$scores ~ scores1$group)
+
+	Welch Two Sample t-test
+
+data:  scores1$scores by scores1$group
+t = -3.8096, df = 4.8254, p-value = 0.01337
+alternative hypothesis: true difference in means between group 4weeksDra and group 4weeksWT is not equal to 0
+95 percent confidence interval:
+ -75.09730 -14.18889
+sample estimates:
+mean in group 4weeksDra  mean in group 4weeksWT 
+              -22.32155                22.32155

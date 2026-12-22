@@ -1,0 +1,23 @@
+> summary(model2)
+              Df Sum Sq Mean Sq F value   Pr(>F)    
+scores2$group  3  209.0   69.68   8.607 0.000183 ***
+Residuals     37  299.5    8.10                     
+---
+Signif. codes:  0 ‘***’ 0.001 ‘**’ 0.01 ‘*’ 0.05 ‘.’ 0.1 ‘ ’ 1
+> # perform a Tukey HSD post-hoc test
+> tukey2 <- TukeyHSD(model2)
+> # view the results of the post-hoc test
+> tukey2
+  Tukey multiple comparisons of means
+    95% family-wise confidence level
+
+Fit: aov(formula = scores2$scores ~ scores2$group)
+
+$`scores2$group`
+                     diff       lwr         upr     p adj
+DraNorm-DraKeto -3.365955 -6.709738 -0.02217283 0.0479845
+WTKeto-DraKeto   1.546636 -1.797147  4.89041854 0.6033988
+WTNorm-DraKeto  -3.889816 -7.233599 -0.54603382 0.0171965
+WTKeto-DraNorm   4.912591  1.490121  8.33506189 0.0023743
+WTNorm-DraNorm  -0.523861 -3.946332  2.89860954 0.9761132
+WTNorm-WTKeto   -5.436452 -8.858923 -2.01398182 0.0007207

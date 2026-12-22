@@ -1,0 +1,5 @@
+Importance of components:
+                           PC1     PC2     PC3     PC4      PC5      PC6      PC7     PC8      PC9      PC10
+Standard deviation     26.6335 24.5333 23.3507 19.8593 18.11696 16.36661 14.92466 13.5184 13.02095 3.177e-12
+Proportion of Variance  0.2073  0.1759  0.1593  0.1153  0.09592  0.07828  0.06509  0.0534  0.04955 0.000e+00
+Cumulative Proportion   0.2073  0.3832  0.5425  0.6578  0.75368  0.83196  0.89705  0.9505  1.00000 1.000e+00

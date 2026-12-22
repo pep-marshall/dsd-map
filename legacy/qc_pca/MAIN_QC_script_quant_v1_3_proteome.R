@@ -1,0 +1,512 @@
+# Modified from QC_Quant v1.3 (MAIN_QC_script_quant_v1_3.R),
+# Copyright (c) 2022, Ruhr-University Bochum, Medizinisches Proteom-Center,
+# BSD 3-Clause licence: see third_party/QC_Quant/LICENSE.
+# Modifications (c) 2023-2024 Pepin Marshall. Imported to git in 2026 with
+# absolute paths made relative to the original 'processed data' folder.
+
+#clear environment 
+rm(list=ls())
+
+################################################################################
+#### R script for QC of quantitative proteomics data version 1.3
+
+## !IMPORTANT!:
+## Before using this script, make sure that your R and RStudio are updated to
+## the newest version. We tested this script with R version 4.2.1 and RStudio
+## version 2022.12.0 and cannot guarantee that this script will work with older
+## versions.
+## Important: R itself will not update if you use the "Check for updates"
+## functionality of RStudio (this will only update RStudio).
+## Please update R by downloading and installing the newest version from
+## https://cran.r-project.org/
+
+## Also, additional R packages need to be installed in their newest version.
+## To install and/or update these packages, please run the following script
+## (adjust the path to your computer, the script can be found in the R_source_code folder).
+## If you are asked to restart R between,
+## please answer "yes". It may then be necessary to run the package installation
+## script again, until all packages are installed/updated.
+
+source("PCA/QCworkflow/QC_Quant-main/QC_scripts/package_installation_v1_3.R")
+
+#### Instructions:
+## Data in form of an xlsx file can be imported (rows = proteins/peptides, columns = samples).
+## This can be the raw intensities or already normalized data.
+
+## Requirements on the data file:
+## The data file may contain columns that are not intensity columns (e.g. protein accession, gene name etc.),
+## these can be set as "id_columns" later and will be skipped for the processing and plots.
+## All other columns must belong to samples and contain intensities. All other columns
+## that may be present in the original file must be either deleted or specified as "id_columns".
+
+## Peptides or proteins that you do not want to be used for the diagnostic graphics
+## (e.g. contaminants), have to be removed in Excel before loading the data into R.
+
+## The columns describing the samples need to have column names of the following form:
+## groupname_samplenumber
+## e.g.: control_1, control_2, control_3, ...., patient_1, patient_2, patient_3, ...
+## (!IMPORTANT!: The column names must not contain any further underscore (_)
+## nor blanks or other special characters except dots).
+## If you have more than 10 or 100 samples in at least one group, you need to
+## add leading zeros to the samplenumbers, otherwise R will not be able to
+## correctly sort the samples for the graphics.
+
+## e.g. control_01, control_02, control_03, .... control10, control11 for >= 10 samples
+## control_001, control_002, ..., control_010, control_011, ..., control_100, control_101 for >= 100 samples
+
+## The analysis of data with more than two groups is possible without any problems.
+
+## The number of MA-Plots that are generated can be very large, which leads to
+## a long run time and a large output file. If more than 1000 plots will be
+## generated, you are asked if you want to continue or skipt the MA-Plots.
+
+## The following user setting can be changed and adjusted to the data.
+## The basic settings have to be adjusted in almost every case.
+## For the advanced settings, the default values will work in most cases,
+## but can still be adjusted if you like, e.g. the colours used for the plots.
+
+################################################################################
+### Basic settings:
+
+### set path to working directory (most other paths are defined relative to this)
+path <- "PCA/QCworkflow/proteome/proteome_2and4weeks"
+setwd("PCA/QCworkflow/proteome/proteome_2and4weeks")
+### set path to data file (relative to the working directory specified above)
+data_path <- "proteome_2and4weeks.xlsx"
+### set output_path were all created graphics are saved (relativ to the working directory specified above)
+output_path <- "/QC_results/"
+### set RScripts path were the necessary RScripts are located (e.g. for PCA and MA plots)
+### (relativ to the working directory specified above)
+RScript_path <- "PCA/QCworkflow/QC_Quant-main/QC_scripts/"
+
+### check if output path exists
+if (!dir.exists(paste0(path, output_path))){
+  dir.create(paste0(path, output_path))
+}
+###
+
+### Specify which columns contain the peptide or protein intensities.
+### All other columns will be deleted before generating the plots.
+### e.g. 3:29 indicates all columns from 3 to 29. Columns 1 and 2 will be removed.
+#intensity_columns = 3:29
+intensity_columns = 2:21
+
+### log_data: TRUE, if data should be log-transformed. FALSE if not (e.g. if data is already on log-level)
+log_data = TRUE
+
+### choose normalization: "nonorm" = without normalization, "median" = Median normalization,
+###                       "loess" = LOESS normalization, "quantile" = Quantile normalization
+normalization = "median"
+
+### set use_groups to FALSE, if you have no groups in the data
+use_groups = TRUE
+
+################################################################################
+### Advanced settings:
+
+### Here you can set colours for the different experimental groups, which are used
+### for the graphics. This has to be in form of a vector with colour names
+### or hexadecimal codes, one colour for each group (groups will be sorted alphabetically)
+### Example:
+### group_colours <- c("red", "green", "blue")
+### named colours in R can be found here: http://www.stat.columbia.edu/~tzheng/files/Rcolor.pdf
+### If you leave this as NULL, the default ggplot2 colours will be used.
+group_colours <- NULL
+
+### Name of the group variable that will show up as the legend title in the Plots
+### (e.g. "Treatment", "Group", "Condition", ...)
+groupvar_name = "Genotype"
+
+### Here you can define the plot device that will be used to save the graphics
+### possible values are "pdf" (default), "png", "svg", "tiff"
+### Please note that the histograms and MA-Plots will always be saved as
+### pdf because multiple pages are needed.
+plot_device = "png"
+
+### Resolution (in dots per inch) for the plots. This only does have an effect for
+### png or tiff.
+plot_dpi = 300
+
+### Here you can adjust the heights and widths for the different plot types in cm,
+### e.g. if you have many samples and the plots are too small.
+plot_height_validvalueplot = 20
+plot_width_validvalueplot  = 30
+plot_height_boxplots = 20
+plot_width_boxplots  = 30
+plot_height_PCA = 30
+plot_width_PCA  = 40
+plot_height_MAPlot = 30
+plot_width_MAPlot  = 30
+plot_height_hist = 70
+plot_width_hist  = 76
+
+### Adjust x and y axis limits for the PCA plots and Histograms, e.g. plot_xlim_PCA = c(-5, 5).
+### The default value NULL will calculate appropriate limits from the data.
+plot_xlim_PCA <- NULL
+plot_ylim_PCA <- NULL
+plot_xlim_hist <- NULL
+plot_ylim_hist <- NULL
+
+### Change number of bins in histogram (if NULL, Sturges rule is applied, i.e. ceiling(1+log2(length(n))))
+hist_numbins <- NULL
+
+### Here you can specify samples that should be used for plotting by giving a vector
+### of column names, e.g.
+### sample_filter <- c("control_1", "control_3", "patient_2")
+### If you leave this as NULL, all samples will be plotted.
+### This will currently be used for the boxplots and Valid values plots ONLY!
+sample_filter <- NULL
+
+### Set symbols, that should be recognized as a missing value (do not include "0", this will be treated by zero_to_NA)
+na_strings = c("NA", "NaN", "Filtered","#NV", "", " ", "#N/A", "#NA")
+### TRUE, if 0 should be treated as a missing value. FALSE, if 0 should be left as a 0 (does not work in combination with log_data = TRUE).
+zero_to_NA = TRUE
+
+### Base of the logarithm used
+log_base = 2
+
+### Suffix to add to the file names (usually the normalization type, but can be changed, e.g. to "LFQ")
+suffix <- normalization
+
+################################################################################
+################################################################################
+################################################################################
+#### start of QC Script!
+#### only change if you know what you are doing! ;-)
+
+################################################################################
+### loading required R packages
+# NB limma no needs Biocmanager
+if (!require("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+BiocManager::install("limma")
+#ggplus is now old required different install
+
+library(openxlsx)   ### for reading and writing xlsx files
+library(limma)      ### e.g. for normalization
+library(tidyverse)  ### tidyverse functionalities + ggplot2
+library(scales)     ### for colours
+library(matrixStats)### e.g. for rowVars used in PCA plot function
+library(cowplot)
+library(affy)       ### for MA-Plots
+library(ggplus)     ### used in histogram function
+library(beepr)      ### for sound after completion of MA-Plots
+library(ggrepel)
+
+#setwd("PCA/QCworkflow/QC_Quant-main/QC_scripts")
+
+source(paste0(RScript_path, "PCA_plot_v1_3.R"))
+source(paste0(RScript_path, "MA_Plots_v1_3.R"))
+source(paste0(RScript_path, "Boxplot_v1_3.R"))
+source(paste0(RScript_path, "ValidValue_Plot_v1_3.R"))
+source(paste0(RScript_path, "automatedNormalization_v1_3.R"))
+
+################################################################################
+#### read in data file
+
+output_path <- paste0(path, output_path)
+
+#D <- read.xlsx(data_path)
+D <- read.xlsx(data_path, na.strings = na_strings)
+
+# removes the intensity columns and writes IDs to the variable "id"
+id <- D[, -intensity_columns]
+
+D <- D[, intensity_columns]
+
+###
+
+if (use_groups) {
+  group <- factor(limma::strsplit2(colnames(D), "_")[,1])
+} else {
+  group <- NULL
+}
+
+if(zero_to_NA) {
+  D[D == 0] <- NA
+}
+
+if(log_data) {
+  D <- log(D, base = log_base)
+
+}
+
+nr_groups <- length(levels(group))
+
+### set group colours if not previously specified
+if (is.null(group_colours) & nr_groups >= 4) group_colours <- scales::hue_pal()(nr_groups)
+
+
+### normalize data:
+D <- automatedNormalization(DATA = D, method = normalization, log = FALSE,
+                            id_columns = id, output_path = output_path)
+# add row names back into D
+rownames(D) <- id
+
+### convert data to long format
+D_long <- pivot_longer(data = D, cols = 1:ncol(D))
+if (use_groups) {
+  D_long$group <- factor(strsplit2(D_long$name, "_")[,1])
+} else {
+  D_long$group <- NA
+}
+
+################################################################################
+#### Valid values plots
+ValidValuePlot(X = D_long, groupvar_name = groupvar_name, sample_filter = sample_filter,
+               plot_device = plot_device, group_colours = group_colours,
+               plot_height = plot_height_validvalueplot, plot_width = plot_width_validvalueplot,
+               plot_dpi = plot_dpi, suffix = suffix, output_path = output_path)
+
+
+################################################################################
+#### Boxplots and Violin Plots
+
+# set log to FALSE if it is true above!!! Otherwise it will be log base 2 transformed again
+
+Boxplots(X = D_long, groupvar_name = groupvar_name, sample_filter = sample_filter,
+         plot_device = plot_device, group_colours = group_colours,
+         plot_height = plot_height_boxplots, plot_width = plot_width_boxplots,
+         plot_dpi = plot_dpi, log_data = FALSE, log_base = log_base,
+         suffix = suffix, method = "boxplot")
+
+Boxplots(X = D_long, groupvar_name = groupvar_name, sample_filter = sample_filter,
+         plot_device = plot_device, group_colours = group_colours,
+         plot_height = plot_height_boxplots, plot_width = plot_width_boxplots,
+         plot_dpi = plot_dpi, log_data = FALSE, log_base = log_base,
+         suffix = suffix, method = "violinplot")
+
+
+################################################################################
+#### PCA plots
+
+PCA_Plot(X = D, id = id, groupvar1 = group, groupvar2 = NULL, groupvar1_name = groupvar_name, groupvar2_name = NULL,
+         plot_device = plot_device, group_colours = group_colours,
+         plot_height = plot_height_PCA, plot_width = plot_width_PCA,
+         log_data = TRUE, log_base = log_base,  scale. = TRUE,
+         impute = TRUE, impute_method = "mean", propNA = 2,
+         point.size = 4, base_size = 20,
+         returnPCA = FALSE, title = NULL,
+         output_path = output_path, suffix = suffix,
+         ylim = plot_ylim_PCA, xlim = plot_xlim_PCA, PCx = 1, PCy = 2)
+
+PCA_Plot(X = D, id = id, groupvar1 = group, groupvar2 = NULL, groupvar1_name = groupvar_name, groupvar2_name = NULL,
+         plot_device = plot_device, group_colours = group_colours,
+         plot_height = plot_height_PCA, plot_width = plot_width_PCA,
+         log_data = TRUE, log_base = log_base,  scale. = TRUE,
+         impute = TRUE, impute_method = "mean", propNA = 2,
+         point.size = 4, base_size = 20,
+         returnPCA = FALSE, title = NULL,
+         output_path = output_path, suffix = paste0(suffix, "_labelled"),
+         ylim = plot_ylim_PCA, xlim = plot_xlim_PCA, label = TRUE, PCx = 1, PCy = 2,
+         label_size = 4)
+
+
+PCA_Plot(X = D, id = id, groupvar1 = group, groupvar2 = NULL,
+         groupvar1_name = groupvar_name, groupvar2_name = NULL,
+         plot_device = plot_device, group_colours = group_colours,
+         plot_height = plot_height_PCA, plot_width = plot_width_PCA,
+         log_data = TRUE, log_base = log_base,  scale. = TRUE,
+         impute = TRUE, impute_method = "mean", propNA = 2,
+         point.size = 4, base_size = 20,
+         returnPCA = FALSE, title = NULL,
+         output_path = output_path, suffix = paste0(suffix, "_imputed_labelled"),
+         ylim = plot_ylim_PCA, xlim = plot_xlim_PCA, label = TRUE, PCx = 1, PCy = 2,
+         label_size = 4)
+
+################################################################################
+### MA-Plots
+
+if (!require("BiocManager", quietly = TRUE))
+  install.packages("BiocManager")
+
+BiocManager::install("affy")
+library(affy)
+
+MAPlots(X = D, log = FALSE, alpha = FALSE,
+        plot_height = plot_height_MAPlot, plot_width = plot_width_MAPlot,
+        output_path = output_path, suffix = suffix)
+
+################################################################################
+################################################################################
+################################################################################
+#### End of QC Script ##########################################################
+
+#to visualise componenents with elbow plots, cos2 etc:
+# go into subscript PCA_Plot
+# run code "pca <- prcomp(t(X_3), scale. = TRUE)" to extract the PCA data to a list called "pca"
+
+#load library for fviz functions
+library(factoextra)
+library(ggplot2)
+library(dplyr)
+library(htmltools)
+library(plotly)
+library(rgl)
+
+#summary for the PCA
+#shows the impact of the single principle components:
+#first line: standard deviation (SD) per component
+#second line: percentage of variance (0.235 = 23.5 %) per principal component
+
+# NOW RUN PCA EXTRACTION SCRIPT! PCA extraction script.R
+pca <- prcomp(t(X_3), scale. = TRUE, center = TRUE)
+# view values
+summary(pca)
+capture.output(summary(pca),
+  file = "pca_summary.txt")
+# copy-paste the summary from the console to MS Word
+
+# extract the scores for the first principal component
+scores1 <- as.data.frame(pca$x[,1])
+colnames(scores1) <- "scores"
+
+# add a group variable to the data frame
+scores1$group <- group
+
+# perform a t-test between two groups for the first principal commponent
+modelt <- t.test(scores1$scores ~ scores1$group)
+modelt
+# perform an ANOVA on the scores for the first principal component
+model1 <- aov(scores1$scores ~ scores1$group)
+summary(model1)
+
+# perform a Tukey HSD post-hoc test
+tukey1 <- TukeyHSD(model1)
+# view the results of the post-hoc test
+tukey1
+# now copy-paste the ANOVA and Tukey into a new .txt document in the output folder
+
+# extract the scores for the second principal component
+scores2 <- as.data.frame(pca$x[,2])
+colnames(scores2) <- "scores"
+
+# add a group variable to the data frame
+scores2$group <- group
+
+# perform a t-test between the two groups
+t.test(scores2$scores ~ scores2$group)
+
+# perform an ANOVA on the scores for the first principal component
+model2 <- aov(scores2$scores ~ scores2$group)
+summary(model2)
+
+# perform a Tukey HSD post-hoc test
+tukey2 <- TukeyHSD(model2)
+# view the results of the post-hoc test
+tukey2
+
+#Elbowplot
+fviz_eig(pca)
+
+#extract results for individuals and variables
+get_pca_ind(pca)
+get_pca_var(pca)
+
+# show circular graph of Variables in PCA 1 and 2
+fviz_pca_var (pca)
+
+#variables with higher than 0.96 cos2 contribution
+fviz_pca_var(pca, select.var = list(cos2 = 50),
+             repel = TRUE)
+
+# set max overlaps
+options(ggrepel.max.overlaps = Inf)
+
+
+# Color by cos2 values: quality on the factor map
+# as above but coloured according to %
+
+fviz_pca_var(pca, select.var = list(cos2 = 100), col.var = "cos2",
+             gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"), 
+             repel = TRUE # Avoid text overlapping
+)
+
+PCA_result <- bind_cols(pca$x)
+#PCA_result <- rename(PCA_result, animal_id = ...1, treatment = ...2, mod = ...3)
+
+# make a 3D plot, save it as an html file
+plot_ly(PCA_result, x=~PC1, y=~PC2, z=~PC3, type="scatter3d", mode="markers", color=~group)
+
+
+### to make a 3D plot with ellipses you need to export PCA_result to Origin
+# first make a data frame from group for row names
+group_df <- as.data.frame(group)
+
+#export PCA_result to Excel
+write.xlsx(PCA_result,
+           "PCA_result.xlsx")
+# export the group names as a list to Excel
+write.xlsx(group_df,
+           "group_df.xlsx")
+# now you have all the co-ordinates for all principal components in one sheet
+# and the group names on another sheet
+# now go to this website for instructions: <https://www.originlab.com/doc/Tutorials/3D-TransParaSurf-Scatter>
+
+#plot PCA using a different method
+PCA_result %>%
+  ggplot(aes(PC1, PC2))+
+  theme_bw()+
+  geom_point(aes(colour = group),size = 3)+
+  #Change the labeling from X- and Y-axis individually, with the results from the summary
+  xlab("PC1 (25,1 %)")+
+  ylab("PC2 (18,8 %)")+
+  theme(text = element_text(size = 20), legend.text = element_text(size=20))+
+  labs (colour = "")
+
+#plot PCA with ellipses
+PCA_result %>%
+  ggplot(aes(PC1, PC2))+
+  theme_bw()+
+  # polygon fills colour, alpha is intensity, level is size based on confidence interval usually 0.95
+  stat_ellipse(aes(fill=group, colour=group),geom = "polygon", alpha = 0.2,  level = 0.95)+
+  #the subgroup is defined in the "mod"-variable, change here if your columns have a different name
+  geom_point(aes(colour = group),size = 3)+
+  #Change the labeling from X- and Y-axis individually, with the results from the summary
+  xlab("PC1 (14,2 %)")+
+  ylab("PC2 (9,4 %)")+
+  theme(text = element_text(size = 20), legend.text = element_text(size=20))+
+  labs (fill = "", colour = "", pch = "")
+
+# biplot
+# create a biplot object
+fviz_pca_biplot(pca, label="var",
+               select.var = list(cos2 = 50), col.var = "cos2",
+              gradient.cols = c("#00AFBB", "#E7B800", "#FC4E07"), 
+              repel = TRUE
+                        )
+#####
+
+fviz_pca (pca)# see contributions of each metabolite/protein
+
+fviz_contrib(pca, choice = "var", axes = 1, top = 20)
+
+# draw a chart with contributions of top 10 variables to PC2
+fviz_contrib(pca, choice = "var", axes = 1, top = 50)
+# draw a chart with contributions of top 10 variables to PC3
+fviz_contrib(pca, choice = "var", axes = 2, top = 20)
+fviz_contrib(pca, choice = "var", axes = 2, top = 50)
+
+# increase maximum displayable figures on screen. Default is 1000.
+# For 10 principle components this is 100 per component
+#options(max.print=1000)
+# set to max allowed by machine you are running this one
+##options(max.print = .Machine$integer.max)
+# display list of variables of all principle components
+##sink("2 weeks sink-contrib.csv")
+res.var <- get_pca_var(pca)
+res.var[["contrib"]]
+#export contribution, edit name to something sensible, eg. "metabolite_contr", "protein_contr", etc
+protein_contr <- res.var[["contrib"]]
+# also edit this frame name
+
+protein_contr_df <- as.data.frame(protein_contr)
+rownames(protein_contr_df) <- id
+# export contribution of each protein/metabolite to xlsx file, write the whole path and filename
+write.xlsx(protein_contr_df,
+           "protein_contr_df.xlsx",
+           rowNames = TRUE)
+
+# GOOD LUCK HAVE FUN :D
+# Pepin Marshall 20.04.2023
+
