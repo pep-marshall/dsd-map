@@ -1,4 +1,4 @@
-# DSD Map: proteomics and metabolomics of the Scn1a-A1783V Dravet syndrome mouse model
+# Proteomics and metabolomics of the Scn1a-A1783V Dravet syndrome mouse model: Dravet Syndrome Disease Map
 
 This repository holds my re-analysis of two published datasets from the Scn1a-A1783V knock-in mouse model of Dravet syndrome:
 
